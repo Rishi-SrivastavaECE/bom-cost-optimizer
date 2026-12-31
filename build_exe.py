@@ -30,9 +30,11 @@ def main() -> None:
         (ROOT / "optimizer.py", "."),
         (ROOT / "diagnostics.py", "."),
         (ROOT / "scrapers", "scrapers"),
+        (ROOT / "assets", "assets"),
         (ROOT / ".streamlit", ".streamlit"),
     ]
 
+    ico_path = ROOT / "assets" / "app.ico"
     cmd = [
         sys.executable,
         "-m",
@@ -42,6 +44,7 @@ def main() -> None:
         "--onedir",
         "--console",
         "--name", APP_NAME,
+        *(["--icon", str(ico_path)] if ico_path.exists() else []),
         "--collect-all", "streamlit",
         "--collect-all", "pulp",
         "--collect-data", "playwright",

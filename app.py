@@ -2,6 +2,7 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict
 import httpx
@@ -13,6 +14,7 @@ from config import (
     LINKS,
     MAILERLITE_ACCOUNT_ID,
     MAILERLITE_FORM_ID,
+    UPDATE_MANIFEST_URL,
     VENDORS,
 )
 from models import BOMItem, PriceTier, ProductOption
@@ -45,9 +47,21 @@ def _parse_ver_tuple(tag: str) -> tuple[int, ...]:
 
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _check_latest_release(api_url: str) -> tuple[str | None, str | None]:
+def _check_latest_release(manifest_url: str, fallback_api_url: str) -> tuple[str | None, str | None]:
+    # Prefer public version.json manifest; fall back to GitHub Releases API
+    if manifest_url:
+        try:
+            r = httpx.get(manifest_url, timeout=3.0, follow_redirects=True)
+            if r.status_code == 200:
+                data = r.json()
+                ver = data.get("version") or data.get("tag_name")
+                url = data.get("download_url") or data.get("html_url")
+                if ver:
+                    return str(ver), url
+        except Exception:
+            pass
     try:
-        r = httpx.get(api_url, timeout=3.0, headers={"Accept": "application/vnd.github+json"})
+        r = httpx.get(fallback_api_url, timeout=3.0, headers={"Accept": "application/vnd.github+json"})
         if r.status_code == 200:
             data = r.json()
             return data.get("tag_name"), data.get("html_url")
@@ -80,6 +94,27 @@ MAILERLITE_EMBED_HTML = f"""<!doctype html>
 </html>"""
 
 
+PREFS_PATH = Path(os.getenv("BOM_PREFS_PATH") or (Path.home() / ".siliconpen_bom_prefs.json"))
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+LOGO_PATH = ASSETS_DIR / "logo.png"
+
+
+def _load_prefs() -> dict:
+    try:
+        if PREFS_PATH.exists():
+            return json.loads(PREFS_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return {"open_count": 0, "subscribed": False}
+
+
+def _save_prefs(prefs: dict) -> None:
+    try:
+        PREFS_PATH.write_text(json.dumps(prefs), encoding="utf-8")
+    except Exception:
+        pass
+
+
 @st.dialog("Stay updated with Silicon Pen", width="medium")
 def show_subscribe_dialog():
     st.markdown(
@@ -95,14 +130,22 @@ def show_subscribe_dialog():
     st.caption(
         f"Form not loading (e.g., ad blocker)? Visit [siliconpen.com]({LINKS['website']})."
     )
-    # Keep dismiss subtle and below the subscribe form
-    if st.button("Maybe later", key="ml_dismiss_btn", type="tertiary"):
+    # Keep dismiss subtle and below the subscribe form; also let existing subscribers stop reminders forever
+    c_later, c_done = st.columns([1, 1])
+    if c_later.button("Maybe later", key="ml_dismiss_btn", type="tertiary"):
+        st.session_state["ml_prompt_seen"] = True
+        st.rerun()
+    if c_done.button("I already subscribed", key="ml_subscribed_btn", type="tertiary"):
+        prefs = _load_prefs()
+        prefs["subscribed"] = True
+        _save_prefs(prefs)
         st.session_state["ml_prompt_seen"] = True
         st.rerun()
 
 
 def _serialize_session(bom_df: pd.DataFrame, bom_items: list[BOMItem], candidates_map: dict, custom_vendors: dict) -> bytes:
     payload = {
+        "edition": "free",
         "version": APP_VERSION,
         "bom_df": bom_df.to_dict(orient="records"),
         "custom_vendors": custom_vendors,
@@ -171,16 +214,17 @@ def _restore_session(raw_bytes: bytes) -> dict:
 
 st.set_page_config(
     page_title=(
-        f"BOM Cost Optimizer v{APP_VERSION} · Silicon Pen"
+        f"Silicon Pen BOM Studio · Free"
         if IS_DESKTOP
-        else "BOM Cost Optimizer (Demo) · Silicon Pen"
+        else "Silicon Pen BOM Studio (Demo)"
     ),
+    page_icon=str(LOGO_PATH) if LOGO_PATH.exists() else None,
     layout="wide",
 )
 
 # Check for newer GitHub Release in desktop mode (cached 6h, fast 3s timeout)
 if IS_DESKTOP:
-    latest_tag, latest_url = _check_latest_release(GITHUB_RELEASES_API)
+    latest_tag, latest_url = _check_latest_release(UPDATE_MANIFEST_URL, GITHUB_RELEASES_API)
     if latest_tag and _parse_ver_tuple(latest_tag) > _parse_ver_tuple(APP_VERSION):
         st.info(
             f"A newer version (**{latest_tag}**) is available! You are running `v{APP_VERSION}`. "
@@ -188,16 +232,24 @@ if IS_DESKTOP:
             title="Update available",
         )
 
-# Gentle, non-compulsory one-time subscribe prompt per session
+# Smart non-nagging subscribe reminder: opens 1, 4, 7, ... unless already subscribed
 if st.session_state.pop("open_subscribe_modal", False):
     show_subscribe_dialog()
 elif not st.session_state.get("ml_prompt_seen", False):
     st.session_state["ml_prompt_seen"] = True
-    show_subscribe_dialog()
-st.title(
-    "Electronic Component BOM Optimizer"
+    prefs = _load_prefs()
+    prefs["open_count"] = int(prefs.get("open_count", 0)) + 1
+    _save_prefs(prefs)
+    if not prefs.get("subscribed", False) and ((prefs["open_count"] - 1) % 3 == 0):
+        show_subscribe_dialog()
+
+h_logo, h_title = st.columns([0.5, 5.5], vertical_alignment="center")
+if LOGO_PATH.exists():
+    h_logo.image(str(LOGO_PATH), width=52, alt="Silicon Pen BOM Studio logo")
+h_title.title(
+    "Silicon Pen BOM Studio"
     if IS_DESKTOP
-    else "Electronic Component BOM Optimizer (DEMO)"
+    else "Silicon Pen BOM Studio (DEMO)"
 )
 st.markdown(
     f"Built by **Rishi Srivastava** · [Silicon Pen]({LINKS['website']}) — "

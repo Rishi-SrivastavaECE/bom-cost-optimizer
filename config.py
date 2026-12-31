@@ -1,4 +1,5 @@
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.1"
+UPDATE_MANIFEST_URL = "https://www.siliconpen.com/bom-studio/version-free.json"
 GITHUB_RELEASES_API = "https://api.github.com/repos/Rishi-SrivastavaECE/bom-cost-optimizer/releases/latest"
 
 MAILERLITE_ACCOUNT_ID = "1527172"
