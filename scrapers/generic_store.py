@@ -11,6 +11,7 @@ from scrapers.base import (
     extract_json_ld_offer,
     extract_json_ld_product,
     parse_price,
+    score_candidate,
 )
 
 try:
@@ -95,56 +96,127 @@ def _launch_browser(p):
     )
 
 
-def _playwright_fetch(url: str, wait_for_products: bool = False) -> tuple[int, str, str]:
-    """Runs Playwright in a separate thread to avoid Streamlit asyncio loop conflicts on Windows."""
+def _playwright_navigate(page, url: str, wait_for_products: bool = False) -> tuple[int, str, str]:
+    resp = page.goto(url, wait_until="domcontentloaded", timeout=25000)
+    status = resp.status if resp else 0
+    # Do not wait on error or bot-verification pages
+    if status >= 400 or "just a moment" in (page.title() or "").lower():
+        return status, page.url, page.content()
+    if wait_for_products:
+        # Wait until a product link appears outside header/nav/footer
+        try:
+            page.wait_for_function(
+                """() => {
+                    const links = document.querySelectorAll("a[href*='/product/'], a[href*='/products/']");
+                    for (const a of links) {
+                        if (!a.closest("header, nav, footer, .site-header, .site-footer")) return true;
+                    }
+                    return false;
+                }""",
+                timeout=10000,
+            )
+        except Exception:
+            try:
+                page.wait_for_load_state("networkidle", timeout=3000)
+            except Exception:
+                pass
+    else:
+        try:
+            page.wait_for_selector(
+                "h1, button[name='add'], button.single_add_to_cart_button",
+                timeout=8000,
+            )
+        except Exception:
+            pass
+    page.wait_for_timeout(350)
+    return status, page.url, page.content()
+
+
+class BrowserSession:
+    """Reusable single-thread Playwright browser session (avoids launching Chromium/Edge per part)."""
+
+    def __init__(self):
+        self._ex: ThreadPoolExecutor | None = None
+        self._pw = None
+        self._browser = None
+        self._context = None
+        self._page = None
+
+    def _ensure_page_on_worker(self):
+        if self._page is None:
+            self._pw = sync_playwright().start()
+            self._browser = _launch_browser(self._pw)
+            self._context = self._browser.new_context(user_agent=HEADERS["User-Agent"])
+            self._page = self._context.new_page()
+        return self._page
+
+    def fetch(self, url: str, wait_for_products: bool = False) -> tuple[int, str, str]:
+        if not PLAYWRIGHT_AVAILABLE or sync_playwright is None:
+            raise RuntimeError("Playwright is unavailable on this host.")
+        if self._ex is None:
+            self._ex = ThreadPoolExecutor(max_workers=1)
+
+        def _work():
+            page = self._ensure_page_on_worker()
+            return _playwright_navigate(page, url, wait_for_products=wait_for_products)
+
+        return self._ex.submit(_work).result()
+
+    def close(self):
+        if self._ex is None:
+            return
+
+        def _teardown():
+            for obj in (self._context, self._browser):
+                try:
+                    if obj is not None:
+                        obj.close()
+                except Exception:
+                    pass
+            try:
+                if self._pw is not None:
+                    self._pw.stop()
+            except Exception:
+                pass
+            self._page = None
+            self._context = None
+            self._browser = None
+            self._pw = None
+
+        try:
+            self._ex.submit(_teardown).result(timeout=10)
+        except Exception:
+            pass
+        self._ex.shutdown(wait=False)
+        self._ex = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+
+
+def _playwright_fetch(
+    url: str,
+    wait_for_products: bool = False,
+    session: BrowserSession | None = None,
+) -> tuple[int, str, str]:
+    """Runs Playwright via a shared BrowserSession when given, else a one-shot worker thread."""
     if not PLAYWRIGHT_AVAILABLE or sync_playwright is None:
         raise RuntimeError("Playwright is unavailable on this host.")
+    if session is not None:
+        return session.fetch(url, wait_for_products=wait_for_products)
 
     def _run():
         with sync_playwright() as p:
             browser = _launch_browser(p)
             context = browser.new_context(user_agent=HEADERS["User-Agent"])
             page = context.new_page()
-            resp = page.goto(url, wait_until="domcontentloaded", timeout=25000)
-            status = resp.status if resp else 0
-            # Do not wait on error or bot-verification pages
-            if status >= 400 or "just a moment" in (page.title() or "").lower():
-                final_url = page.url
-                html = page.content()
+            try:
+                return _playwright_navigate(page, url, wait_for_products=wait_for_products)
+            finally:
                 browser.close()
-                return status, final_url, html
-            if wait_for_products:
-                # Wait until a product link appears outside header/nav/footer
-                try:
-                    page.wait_for_function(
-                        """() => {
-                            const links = document.querySelectorAll("a[href*='/product/'], a[href*='/products/']");
-                            for (const a of links) {
-                                if (!a.closest("header, nav, footer, .site-header, .site-footer")) return true;
-                            }
-                            return false;
-                        }""",
-                        timeout=10000,
-                    )
-                except Exception:
-                    try:
-                        page.wait_for_load_state("networkidle", timeout=3000)
-                    except Exception:
-                        pass
-            else:
-                try:
-                    page.wait_for_selector(
-                        "h1, button[name='add'], button.single_add_to_cart_button",
-                        timeout=8000,
-                    )
-                except Exception:
-                    pass
-            page.wait_for_timeout(400)  # Brief settle for remaining cards in the same batch
-            status = resp.status if resp else 0
-            final_url = page.url
-            html = page.content()
-            browser.close()
-            return status, final_url, html
 
     with ThreadPoolExecutor(max_workers=1) as ex:
         return ex.submit(_run).result()
@@ -155,6 +227,7 @@ def _fetch_html(
     logs: list[str],
     wait_for_products: bool = False,
     allow_playwright: bool = True,
+    session: BrowserSession | None = None,
 ) -> tuple[str, str, bool]:
     """Tries fast httpx first; falls back to Playwright only when available and enabled."""
     try:
@@ -172,7 +245,9 @@ def _fetch_html(
         return url, "", False
 
     try:
-        status, final_url, html = _playwright_fetch(url, wait_for_products=wait_for_products)
+        status, final_url, html = _playwright_fetch(
+            url, wait_for_products=wait_for_products, session=session
+        )
         if status >= 400 or "Just a moment..." in html:
             logs.append(f"Blocked / security check (HTTP {status}) on {final_url}")
             return final_url, "", True
@@ -183,6 +258,67 @@ def _fetch_html(
         return url, "", True
 
 
+def build_shopify_cart_url(base_url: str, permalink_items: list[tuple[str, int]]) -> str | None:
+    """Builds an official Shopify Cart Permalink URL that pre-fills items and quantities."""
+    valid = [(str(vid).strip(), int(qty)) for vid, qty in permalink_items if vid and int(qty) > 0]
+    if not valid:
+        return None
+    base = base_url.rstrip("/")
+    items_part = ",".join(f"{vid}:{qty}" for vid, qty in valid)
+    return f"{base}/cart/{items_part}"
+
+
+def fetch_product_by_url(
+    vendor_key: str,
+    url: str,
+    query: str = "",
+    allow_playwright: bool = True,
+    session: BrowserSession | None = None,
+    logs: list[str] | None = None,
+) -> ProductOption | None:
+    """Fetches a single product's live price, stock, pack size, and variant_id from its URL."""
+    if logs is None:
+        logs = []
+    clean_url = (url or "").strip()
+    if not clean_url.startswith(("http://", "https://")):
+        return None
+
+    # Fast Shopify .js lookup when URL contains /products/
+    if "/products/" in clean_url:
+        prod_url = clean_url.split("?")[0].split("#")[0].rstrip("/")
+        try:
+            with httpx.Client(headers=HEADERS, timeout=12.0, follow_redirects=True) as client:
+                r = client.get(f"{prod_url}.js")
+                if r.status_code == 200:
+                    p_js = r.json()
+                    variants = p_js.get("variants") or []
+                    avail_variants = [v for v in variants if v.get("available") is True]
+                    title = str(p_js.get("title") or "Unknown Product")
+                    chosen_v = avail_variants[0] if avail_variants else (variants[0] if variants else None)
+                    raw_p = chosen_v.get("price") if chosen_v else p_js.get("price")
+                    price = (raw_p / 100.0) if isinstance(raw_p, (int, float)) else parse_price(str(raw_p or 0))
+                    in_stock = bool(avail_variants) or (not variants and p_js.get("available") is True)
+                    vid = str(chosen_v.get("id")) if (chosen_v and chosen_v.get("id")) else None
+                    return ProductOption(
+                        vendor=vendor_key,
+                        title=title,
+                        url=prod_url,
+                        in_stock=in_stock,
+                        stock_note="In Stock" if in_stock else "Sold Out",
+                        unit_price=price,
+                        pack_qty=detect_pack_qty(title),
+                        match_score=score_candidate(query or title, title, prod_url),
+                        variant_id=vid,
+                    )
+        except Exception as e:
+            logs.append(f"[{vendor_key}] .js URL lookup failed: {e}")
+
+    final_url, html, _ = _fetch_html(clean_url, logs, allow_playwright=allow_playwright, session=session)
+    if not html:
+        return None
+    return _parse_product_page(vendor_key, final_url, BeautifulSoup(html, "html.parser"), query or clean_url)
+
+
 def search_vendor(
     vendor_key: str,
     vendor_cfg: dict,
@@ -190,6 +326,8 @@ def search_vendor(
     max_results: int = 4,
     logs: list[str] | None = None,
     allow_playwright: bool = True,
+    session: BrowserSession | None = None,
+    footprint: str = "",
 ) -> list[ProductOption]:
     if logs is None:
         logs = []
@@ -197,13 +335,27 @@ def search_vendor(
     platform = vendor_cfg.get("platform_hint", "generic")
     if platform == "shopify":
         results = _search_shopify_suggest(
-            vendor_key, vendor_cfg, query, max_results, logs, allow_playwright=allow_playwright
+            vendor_key,
+            vendor_cfg,
+            query,
+            max_results,
+            logs,
+            allow_playwright=allow_playwright,
+            session=session,
+            footprint=footprint,
         )
         if results:
             return results
 
     return _search_html_and_inspect(
-        vendor_key, vendor_cfg, query, max_results, logs, allow_playwright=allow_playwright
+        vendor_key,
+        vendor_cfg,
+        query,
+        max_results,
+        logs,
+        allow_playwright=allow_playwright,
+        session=session,
+        footprint=footprint,
     )
 
 
@@ -214,6 +366,8 @@ def _search_shopify_suggest(
     max_results: int,
     logs: list[str],
     allow_playwright: bool = True,
+    session: BrowserSession | None = None,
+    footprint: str = "",
 ) -> list[ProductOption]:
     base = cfg["base_url"].rstrip("/")
     suggest_url = f"{base}/search/suggest.json?q={quote_plus(query)}&resources[type]=product&resources[limit]={max_results}"
@@ -236,7 +390,8 @@ def _search_shopify_suggest(
                 stock_note = "Unverified"
                 price = parse_price(str(p.get("price", "0")))
 
-                # Use Shopify's .js Ajax Product API (unlike .json, it includes variant `available` booleans; prices are in paise/cents)
+                # Use Shopify's .js Ajax Product API (unlike .json, it includes variant `available` booleans & IDs; prices are in paise/cents)
+                variant_id = None
                 p_js_resp = client.get(f"{prod_url}.js")
                 parsed_from_js = False
                 if p_js_resp.status_code == 200:
@@ -247,27 +402,33 @@ def _search_shopify_suggest(
                         if avail_variants:
                             in_stock = True
                             stock_note = "In Stock"
-                            raw_p = avail_variants[0].get("price")
+                            chosen_v = avail_variants[0]
+                            raw_p = chosen_v.get("price")
                             price = (raw_p / 100.0) if isinstance(raw_p, (int, float)) else parse_price(str(raw_p or price))
+                            variant_id = str(chosen_v.get("id")) if chosen_v.get("id") else None
                             parsed_from_js = True
                         elif p_js.get("available") is True:
                             in_stock = True
                             stock_note = "In Stock"
                             raw_p = p_js.get("price")
                             price = (raw_p / 100.0) if isinstance(raw_p, (int, float)) else parse_price(str(raw_p or price))
+                            if variants and variants[0].get("id"):
+                                variant_id = str(variants[0]["id"])
                             parsed_from_js = True
                         elif variants or "available" in p_js:
                             in_stock = False
                             stock_note = "Sold Out"
+                            if variants and variants[0].get("id"):
+                                variant_id = str(variants[0]["id"])
                             parsed_from_js = True
                     except Exception as e:
                         logs.append(f"[{vendor_key}] .js parse failed for {prod_url}: {e}")
 
                 if not parsed_from_js:
                     # Fallback to HTML check if .js endpoint is restricted or malformed
-                    _, html, _ = _fetch_html(prod_url, logs, allow_playwright=allow_playwright)
+                    _, html, _ = _fetch_html(prod_url, logs, allow_playwright=allow_playwright, session=session)
                     if html:
-                        opt = _parse_product_page(vendor_key, prod_url, BeautifulSoup(html, "html.parser"), query)
+                        opt = _parse_product_page(vendor_key, prod_url, BeautifulSoup(html, "html.parser"), query, footprint=footprint)
                         if opt:
                             options.append(opt)
                             continue
@@ -282,7 +443,8 @@ def _search_shopify_suggest(
                         stock_note=stock_note,
                         unit_price=price,
                         pack_qty=detect_pack_qty(title),
-                        match_score=_match_score(query, title, prod_url),
+                        match_score=score_candidate(query, title, prod_url, footprint),
+                        variant_id=variant_id,
                     )
                 )
     except Exception as e:
@@ -338,10 +500,12 @@ def _search_html_and_inspect(
     max_results: int,
     logs: list[str],
     allow_playwright: bool = True,
+    session: BrowserSession | None = None,
+    footprint: str = "",
 ) -> list[ProductOption]:
     search_url = cfg["search_url"].format(query=quote_plus(query))
     final_url, html, used_playwright = _fetch_html(
-        search_url, logs, wait_for_products=True, allow_playwright=allow_playwright
+        search_url, logs, wait_for_products=True, allow_playwright=allow_playwright, session=session
     )
 
     if not html:
@@ -361,7 +525,9 @@ def _search_html_and_inspect(
     ):
         logs.append(f"[{vendor_key}] 0 links in raw HTML -> retrying with Playwright for JS search")
         try:
-            status, final_url, pw_html = _playwright_fetch(search_url, wait_for_products=True)
+            status, final_url, pw_html = _playwright_fetch(
+                search_url, wait_for_products=True, session=session
+            )
             if status >= 400 or "Just a moment..." in pw_html:
                 logs.append(f"[{vendor_key}] Blocked / security check (HTTP {status}) on {final_url}")
                 return []
@@ -380,7 +546,7 @@ def _search_html_and_inspect(
         or (not links and bool(extract_json_ld_product(soup)))
     )
     if is_single_product:
-        opt = _parse_product_page(vendor_key, final_url, soup, query)
+        opt = _parse_product_page(vendor_key, final_url, soup, query, footprint=footprint)
         return [opt] if opt else []
 
     if _is_no_results_page(soup):
@@ -393,19 +559,26 @@ def _search_html_and_inspect(
     tokens = _query_tokens(query)
     options: list[ProductOption] = []
     for link in links[:max_results]:
-        _, p_html, _ = _fetch_html(link, logs, allow_playwright=allow_playwright)
+        _, p_html, _ = _fetch_html(link, logs, allow_playwright=allow_playwright, session=session)
         if p_html:
-            opt = _parse_product_page(vendor_key, link, BeautifulSoup(p_html, "html.parser"), query)
+            opt = _parse_product_page(vendor_key, link, BeautifulSoup(p_html, "html.parser"), query, footprint=footprint)
             if not opt:
                 continue
             if tokens and _match_score(query, opt.title, opt.url) <= 0.0:
                 logs.append(f"[{vendor_key}] Skipping unrelated result: {opt.title[:60]}")
                 continue
             options.append(opt)
+    options.sort(key=lambda o: -o.match_score)
     return options
 
 
-def _parse_product_page(vendor_key: str, url: str, soup: BeautifulSoup, query: str) -> ProductOption | None:
+def _parse_product_page(
+    vendor_key: str,
+    url: str,
+    soup: BeautifulSoup,
+    query: str,
+    footprint: str = "",
+) -> ProductOption | None:
     json_ld = extract_json_ld_product(soup)
     title_el = soup.select_one("h1.product_title, h1.product__title, h1")
     title = json_ld.get("name") or (title_el.get_text(strip=True) if title_el else "Unknown Product")
@@ -436,5 +609,5 @@ def _parse_product_page(vendor_key: str, url: str, soup: BeautifulSoup, query: s
         unit_price=price,
         pack_qty=detect_pack_qty(title),
         price_tiers=sorted(tiers, key=lambda t: t.min_qty),
-        match_score=_match_score(query, title, url),
+        match_score=score_candidate(query, title, url, footprint),
     )

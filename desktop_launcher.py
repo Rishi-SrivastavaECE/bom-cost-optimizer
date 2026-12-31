@@ -1,12 +1,42 @@
 """Desktop launcher for Electronic Component BOM Optimizer (source or PyInstaller .exe)."""
 import os
 import socket
+import subprocess
 import sys
 import threading
 import time
 import urllib.request
 import webbrowser
 from pathlib import Path
+
+
+def _find_app_browser() -> str | None:
+    """Finds installed Microsoft Edge or Google Chrome to open a chromeless app window."""
+    candidates = [
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def _open_app_window(url: str) -> None:
+    exe = _find_app_browser()
+    if exe:
+        try:
+            subprocess.Popen(
+                [exe, f"--app={url}", "--window-size=1280,820"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return
+        except Exception:
+            pass
+    webbrowser.open(url)
 
 
 def _base_dir() -> Path:
@@ -34,7 +64,7 @@ def _open_browser_when_ready(url: str, health_url: str, timeout_s: float = 30.0)
         try:
             with urllib.request.urlopen(health_url, timeout=1.5) as resp:
                 if resp.read().decode().strip() == "ok":
-                    webbrowser.open(url)
+                    _open_app_window(url)
                     return
         except Exception:
             time.sleep(0.4)

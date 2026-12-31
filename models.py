@@ -18,6 +18,7 @@ class ProductOption:
     price_tiers: List[PriceTier] = field(default_factory=list)
     moq: int = 1
     match_score: float = 0.0
+    variant_id: str | None = None  # Shopify variant ID for one-click cart permalinks
 
 @dataclass
 class BOMItem:
@@ -26,3 +27,4 @@ class BOMItem:
     mpn: str
     quantity: int
     selected_options: dict = field(default_factory=dict)  # {vendor_key: ProductOption}
+    footprint: str = ""

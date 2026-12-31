@@ -1,12 +1,29 @@
+import json
 import os
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict
+import httpx
 import pandas as pd
 import streamlit as st
-from config import LINKS, VENDORS
+from config import (
+    APP_VERSION,
+    GITHUB_RELEASES_API,
+    LINKS,
+    MAILERLITE_ACCOUNT_ID,
+    MAILERLITE_FORM_ID,
+    VENDORS,
+)
 from models import BOMItem, PriceTier, ProductOption
-from scrapers.generic_store import PLAYWRIGHT_AVAILABLE, search_vendor
+from scrapers.base import check_candidate_warnings, pick_best_candidate
+from scrapers.generic_store import (
+    BrowserSession,
+    PLAYWRIGHT_AVAILABLE,
+    build_shopify_cart_url,
+    fetch_product_by_url,
+    search_vendor,
+)
 from diagnostics import (
     build_histogram_df,
     compute_series_stats,
@@ -22,14 +39,161 @@ APP_MODE = os.getenv(
 ).lower()
 IS_DESKTOP = APP_MODE == "desktop"
 
+def _parse_ver_tuple(tag: str) -> tuple[int, ...]:
+    nums = re.findall(r"\d+", tag or "")
+    return tuple(int(x) for x in nums[:3]) if nums else (0,)
+
+
+@st.cache_data(ttl=21600, show_spinner=False)
+def _check_latest_release(api_url: str) -> tuple[str | None, str | None]:
+    try:
+        r = httpx.get(api_url, timeout=3.0, headers={"Accept": "application/vnd.github+json"})
+        if r.status_code == 200:
+            data = r.json()
+            return data.get("tag_name"), data.get("html_url")
+    except Exception:
+        pass
+    return None, None
+
+
+MAILERLITE_EMBED_HTML = f"""<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  body {{ margin: 0; padding: 8px; background: transparent; font-family: Inter, system-ui, sans-serif; }}
+</style>
+<!-- MailerLite Universal -->
+<script>
+    (function(w,d,e,u,f,l,n){{w[f]=w[f]||function(){{(w[f].q=w[f].q||[])
+    .push(arguments);}},l=d.createElement(e),l.async=1,l.src=u,
+    n=d.getElementsByTagName(e)[0],n.parentNode.insertBefore(l,n);}})
+    (window,document,'script','https://assets.mailerlite.com/js/universal.js','ml');
+    ml('account', '{MAILERLITE_ACCOUNT_ID}');
+</script>
+<!-- End MailerLite Universal -->
+</head>
+<body>
+  <div class="ml-embedded" data-form="{MAILERLITE_FORM_ID}"></div>
+</body>
+</html>"""
+
+
+@st.dialog("Stay updated with Silicon Pen", width="medium")
+def show_subscribe_dialog():
+    st.markdown(
+        "Enjoying this free BOM tool? Join **The SiliconPen Dispatch** for practical electronics guides, "
+        "KiCad tips, and updates when new stores & cart automation drop."
+    )
+    st.iframe(
+        MAILERLITE_EMBED_HTML,
+        height=340,
+        width="stretch",
+        alt="Subscribe to Silicon Pen newsletter form",
+    )
+    st.caption(
+        f"Form not loading (e.g., ad blocker)? Visit [siliconpen.com]({LINKS['website']})."
+    )
+    # Keep dismiss subtle and below the subscribe form
+    if st.button("Maybe later", key="ml_dismiss_btn", type="tertiary"):
+        st.session_state["ml_prompt_seen"] = True
+        st.rerun()
+
+
+def _serialize_session(bom_df: pd.DataFrame, bom_items: list[BOMItem], candidates_map: dict, custom_vendors: dict) -> bytes:
+    payload = {
+        "version": APP_VERSION,
+        "bom_df": bom_df.to_dict(orient="records"),
+        "custom_vendors": custom_vendors,
+        "bom_items": [
+            {
+                "row_id": it.row_id,
+                "name": it.name,
+                "mpn": it.mpn,
+                "quantity": it.quantity,
+                "footprint": it.footprint,
+                "selected_options": {vk: asdict(opt) for vk, opt in it.selected_options.items()},
+            }
+            for it in bom_items
+        ],
+        "candidates_map": {
+            str(rid): {vk: [asdict(opt) for opt in opts] for vk, opts in vmap.items()}
+            for rid, vmap in candidates_map.items()
+        },
+    }
+    return json.dumps(payload, indent=2).encode("utf-8")
+
+
+def _dict_to_option(d: dict) -> ProductOption:
+    tiers = [PriceTier(**t) for t in d.get("price_tiers", [])]
+    return ProductOption(
+        vendor=d["vendor"],
+        title=d["title"],
+        url=d["url"],
+        in_stock=d["in_stock"],
+        stock_note=d["stock_note"],
+        unit_price=d["unit_price"],
+        pack_qty=d.get("pack_qty", 1),
+        price_tiers=tiers,
+        moq=d.get("moq", 1),
+        match_score=d.get("match_score", 0.0),
+        variant_id=d.get("variant_id"),
+    )
+
+
+def _restore_session(raw_bytes: bytes) -> dict:
+    data = json.loads(raw_bytes.decode("utf-8"))
+    bom_df = pd.DataFrame(data.get("bom_df", []))
+    custom_vendors = data.get("custom_vendors", {})
+    bom_items = [
+        BOMItem(
+            row_id=it["row_id"],
+            name=it["name"],
+            mpn=it.get("mpn", ""),
+            quantity=int(it["quantity"]),
+            footprint=it.get("footprint", ""),
+            selected_options={vk: _dict_to_option(od) for vk, od in it.get("selected_options", {}).items()},
+        )
+        for it in data.get("bom_items", [])
+    ]
+    candidates_map = {
+        int(rid): {vk: [_dict_to_option(od) for od in opts] for vk, opts in vmap.items()}
+        for rid, vmap in data.get("candidates_map", {}).items()
+    }
+    return {
+        "bom_df": bom_df,
+        "custom_vendors": custom_vendors,
+        "bom_items": bom_items,
+        "candidates_map": candidates_map,
+    }
+
+
 st.set_page_config(
     page_title=(
-        "BOM Cost Optimizer · Silicon Pen"
+        f"BOM Cost Optimizer v{APP_VERSION} · Silicon Pen"
         if IS_DESKTOP
         else "BOM Cost Optimizer (Demo) · Silicon Pen"
     ),
     layout="wide",
 )
+
+# Check for newer GitHub Release in desktop mode (cached 6h, fast 3s timeout)
+if IS_DESKTOP:
+    latest_tag, latest_url = _check_latest_release(GITHUB_RELEASES_API)
+    if latest_tag and _parse_ver_tuple(latest_tag) > _parse_ver_tuple(APP_VERSION):
+        st.info(
+            f"A newer version (**{latest_tag}**) is available! You are running `v{APP_VERSION}`. "
+            f"[Download the update]({latest_url or LINKS['windows_exe']}).",
+            title="Update available",
+        )
+
+# Gentle, non-compulsory one-time subscribe prompt per session
+if st.session_state.pop("open_subscribe_modal", False):
+    show_subscribe_dialog()
+elif not st.session_state.get("ml_prompt_seen", False):
+    st.session_state["ml_prompt_seen"] = True
+    show_subscribe_dialog()
 st.title(
     "Electronic Component BOM Optimizer"
     if IS_DESKTOP
@@ -145,6 +309,7 @@ def _cached_search_dicts(
     query: str,
     max_results: int,
     allow_playwright: bool,
+    footprint: str,
 ) -> list[dict]:
     cfg = {
         "base_url": base_url,
@@ -157,6 +322,7 @@ def _cached_search_dicts(
         query,
         max_results=max_results,
         allow_playwright=allow_playwright,
+        footprint=footprint,
     )
     return [asdict(o) for o in opts]
 
@@ -167,7 +333,20 @@ def cached_search_vendor(
     query: str,
     max_results: int = 5,
     allow_playwright: bool = True,
+    session: BrowserSession | None = None,
+    footprint: str = "",
 ) -> list[ProductOption]:
+    if session is not None and vendor_cfg.get("platform_hint") != "shopify":
+        # Reuse the shared Playwright browser directly for JS-heavy stores (avoids relaunching per part)
+        return search_vendor(
+            vendor_key,
+            vendor_cfg,
+            query,
+            max_results=max_results,
+            allow_playwright=allow_playwright,
+            session=session,
+            footprint=footprint,
+        )
     raw_list = _cached_search_dicts(
         vendor_key=vendor_key,
         base_url=vendor_cfg["base_url"],
@@ -176,26 +355,9 @@ def cached_search_vendor(
         query=query,
         max_results=max_results,
         allow_playwright=allow_playwright,
+        footprint=footprint,
     )
-    # Reconstruct fresh ProductOption instances so Step 2 edits never mutate cached data
-    rebuilt = []
-    for d in raw_list:
-        tiers = [PriceTier(**t) for t in d.get("price_tiers", [])]
-        rebuilt.append(
-            ProductOption(
-                vendor=d["vendor"],
-                title=d["title"],
-                url=d["url"],
-                in_stock=d["in_stock"],
-                stock_note=d["stock_note"],
-                unit_price=d["unit_price"],
-                pack_qty=d.get("pack_qty", 1),
-                price_tiers=tiers,
-                moq=d.get("moq", 1),
-                match_score=d.get("match_score", 0.0),
-            )
-        )
-    return rebuilt
+    return [_dict_to_option(d) for d in raw_list]
 
 def build_kicad_search_query(row: pd.Series) -> str:
     """Turns raw KiCad columns (Value, Description, Footprint, MPN) into a store-friendly query."""
@@ -346,8 +508,11 @@ if not runtime_vendors:
     st.sidebar.warning("Select at least one store above.")
 
 st.sidebar.divider()
+if st.sidebar.button("Subscribe to Silicon Pen", key="sb_subscribe_btn", type="primary", icon=":material/mail:", width="stretch"):
+    st.session_state["open_subscribe_modal"] = True
+    st.rerun()
 st.sidebar.markdown(
-    "**About**\n\n"
+    f"**About (`v{APP_VERSION}`)**\n\n"
     "Created by **Rishi Srivastava**\n\n"
     f"[siliconpen.com]({LINKS['website']}) — Electronics & embedded systems guides from first principles."
 )
@@ -424,6 +589,30 @@ if uploaded:
         st.session_state["bom_df"] = pd.DataFrame(clean_rows)
         st.session_state["loaded_file_id"] = file_id
 
+uploaded_session = st.file_uploader(
+    "Or reload a saved verified BOM session (.json)",
+    type=["json"],
+    key="session_uploader",
+)
+if uploaded_session:
+    sid = f"sess_{uploaded_session.name}_{uploaded_session.size}"
+    if st.session_state.get("loaded_session_id") != sid:
+        try:
+            restored = _restore_session(uploaded_session.getvalue())
+            st.session_state["bom_df"] = restored["bom_df"]
+            st.session_state["custom_vendors"].update(restored["custom_vendors"])
+            for vk in restored["custom_vendors"]:
+                st.session_state[f"enable_{vk}"] = True
+            st.session_state["bom_items"] = restored["bom_items"]
+            st.session_state["candidates_map"] = restored["candidates_map"]
+            st.session_state["fetch_version"] = st.session_state.get("fetch_version", 0) + 1
+            st.session_state["loaded_session_id"] = sid
+            st.session_state.pop("opt_result", None)
+            st.session_state.pop("opt_comparison", None)
+            st.success(f"Restored {len(restored['bom_items'])} verified item(s) from session file.")
+        except Exception as e:
+            st.error(f"Could not read session file: {e}")
+
 if "bom_df" in st.session_state:
     st.caption("Edit search queries, fix quantities, uncheck DNP items, or add/delete rows below before searching:")
     edited_df = st.data_editor(
@@ -447,30 +636,69 @@ if "bom_df" in st.session_state:
     if st.button("Fetch Prices from All Selected Sites", type="primary", disabled=(len(active_df) == 0 or not runtime_vendors)):
         bom_items = []
         candidates_map = {}
-        progress = st.progress(0)
+        progress = st.progress(0, text="Starting live price fetch...")
 
-        for idx, row in active_df.iterrows():
-            query = str(row["Search_Query"]).strip()
-            mpn = "" if pd.isna(row.get("MPN")) else str(row["MPN"]).strip()
-            qty = _parse_int_qty(row.get("Quantity", 1))
-            designator = "" if pd.isna(row.get("Designator")) else str(row["Designator"]).strip()
-            display_name = f"{query} ({designator})" if designator else query
+        shopify_vendors = {k: v for k, v in runtime_vendors.items() if v.get("platform_hint") == "shopify"}
+        other_vendors = {k: v for k, v in runtime_vendors.items() if v.get("platform_hint") != "shopify"}
 
-            item = BOMItem(row_id=idx, name=display_name, mpn=mpn, quantity=qty)
-            candidates_map[idx] = {}
+        def _fetch_one_shopify(v_key, v_cfg, query, footprint):
+            return v_key, cached_search_vendor(
+                v_key,
+                v_cfg,
+                query,
+                max_results=5,
+                allow_playwright=allow_playwright,
+                footprint=footprint,
+            )
 
-            for v_key, v_cfg in runtime_vendors.items():
-                results = cached_search_vendor(
-                    v_key, v_cfg, query, max_results=5, allow_playwright=allow_playwright
-                )
-                candidates_map[idx][v_key] = results
-                in_stock_res = [r for r in results if r.in_stock]
-                if in_stock_res:
-                    item.selected_options[v_key] = in_stock_res[0]
+        with BrowserSession() as browser_session:
+            total_rows = max(1, len(active_df))
+            for idx, row in active_df.iterrows():
+                query = str(row["Search_Query"]).strip()
+                mpn = "" if pd.isna(row.get("MPN")) else str(row["MPN"]).strip()
+                qty = _parse_int_qty(row.get("Quantity", 1))
+                designator = "" if pd.isna(row.get("Designator")) else str(row["Designator"]).strip()
+                footprint = "" if pd.isna(row.get("Footprint")) else str(row["Footprint"]).strip()
+                display_name = f"{query} ({designator})" if designator else query
 
-            bom_items.append(item)
-            progress.progress((idx + 1) / max(1, len(active_df)))
+                progress.progress(idx / total_rows, text=f"Searching '{query}' ({idx + 1}/{total_rows})...")
+                item = BOMItem(row_id=idx, name=display_name, mpn=mpn, quantity=qty, footprint=footprint)
+                candidates_map[idx] = {}
 
+                # Fetch fast Shopify stores concurrently
+                if shopify_vendors:
+                    with ThreadPoolExecutor(max_workers=min(4, len(shopify_vendors))) as ex:
+                        futs = [
+                            ex.submit(_fetch_one_shopify, vk, vc, query, footprint)
+                            for vk, vc in shopify_vendors.items()
+                        ]
+                        for fut in as_completed(futs):
+                            vk, results = fut.result()
+                            candidates_map[idx][vk] = results
+                            best = pick_best_candidate(results, query=query, footprint=footprint)
+                            if best:
+                                item.selected_options[vk] = best
+
+                # Fetch JS / HTML stores sequentially reusing one shared BrowserSession
+                for vk, vc in other_vendors.items():
+                    results = cached_search_vendor(
+                        vk,
+                        vc,
+                        query,
+                        max_results=5,
+                        allow_playwright=allow_playwright,
+                        session=browser_session if (allow_playwright and PLAYWRIGHT_AVAILABLE) else None,
+                        footprint=footprint,
+                    )
+                    candidates_map[idx][vk] = results
+                    best = pick_best_candidate(results, query=query, footprint=footprint)
+                    if best:
+                        item.selected_options[vk] = best
+
+                bom_items.append(item)
+                progress.progress((idx + 1) / total_rows)
+
+        progress.empty()
         st.session_state["bom_items"] = bom_items
         st.session_state["candidates_map"] = candidates_map
         st.session_state["fetch_version"] = st.session_state.get("fetch_version", 0) + 1
@@ -648,17 +876,40 @@ if "bom_items" in st.session_state:
     candidates_map = st.session_state["candidates_map"]
 
     fv = st.session_state.get("fetch_version", 0)
+    if "bom_df" in st.session_state:
+        st.download_button(
+            "Save Verified Session (.json)",
+            data=_serialize_session(
+                st.session_state["bom_df"],
+                bom_items,
+                candidates_map,
+                st.session_state.get("custom_vendors", {}),
+            ),
+            file_name="bom_optimizer_session.json",
+            mime="application/json",
+            key="dl_session_json",
+            help="Save all your verified picks, pack sizes, and manual entries to resume later.",
+        )
+
     for item in bom_items:
         in_stock_vendors = [v for v, opt in item.selected_options.items() if opt.in_stock]
         badge = f"✅ {len(in_stock_vendors)} site(s)" if in_stock_vendors else "⚠️ No Stock Found"
 
+        # Strip trailing '(Designator)' for cleaner mismatch checks
+        item_query = re.sub(r"\s*\([^)]*\)\s*$", "", item.name).strip() or item.name
         with st.expander(f"{badge} | {item.name} — Need Qty: {item.quantity}", expanded=(len(in_stock_vendors) == 0)):
             for v_key, v_cfg in runtime_vendors.items():
                 cands = candidates_map.get(item.row_id, {}).get(v_key, [])
-                labels = ["-- Skip / Not Available --"] + [
-                    f"{'🟢' if c.in_stock else '🔴'} ₹{c.unit_price:.2f} | {c.title[:60]} ({c.stock_note}{f', pk {c.pack_qty}' if c.pack_qty > 1 else ''})"
-                    for c in cands
-                ] + ["✏️ Enter Manual Price / URL"]
+
+                def _fmt_cand(c: ProductOption) -> str:
+                    tags = [c.stock_note]
+                    if c.pack_qty > 1:
+                        tags.append(f"pk {c.pack_qty}")
+                    for w in check_candidate_warnings(item_query, c.title, item.footprint):
+                        tags.append(f"⚠ {w}")
+                    return f"{'🟢' if c.in_stock else '🔴'} ₹{c.unit_price:.2f} | {c.title[:56]} ({', '.join(tags)})"
+
+                labels = ["-- Skip / Not Available --"] + [_fmt_cand(c) for c in cands] + ["✏️ Enter Manual Price / URL"]
 
                 default_idx = 0
                 if v_key in item.selected_options:
@@ -680,10 +931,28 @@ if "bom_items" in st.session_state:
                 if choice == 0:
                     item.selected_options.pop(v_key, None)
                 elif choice == len(labels) - 1:
-                    col_p, col_pk, col_u = st.columns([1, 1, 2])
-                    m_price = col_p.number_input("Listing Price (₹)", min_value=0.0, key=f"mp_{fv}_{item.row_id}_{v_key}")
-                    m_pack = col_pk.number_input("Pack Qty", min_value=1, value=1, key=f"mpk_{fv}_{item.row_id}_{v_key}")
-                    m_url = col_u.text_input("Product URL", key=f"mu_{fv}_{item.row_id}_{v_key}")
+                    prev_manual = item.selected_options.get(v_key)
+                    init_p = float(prev_manual.unit_price) if (prev_manual and prev_manual.stock_note == "Manual Entry") else 0.0
+                    init_pk = int(prev_manual.pack_qty) if (prev_manual and prev_manual.stock_note == "Manual Entry") else 1
+                    init_u = prev_manual.url if (prev_manual and prev_manual.stock_note == "Manual Entry") else ""
+
+                    u_col, u_btn = st.columns([4, 1], vertical_alignment="bottom")
+                    m_url = u_col.text_input("Product URL (paste & fetch, or enter manually below)", value=init_u, key=f"mu_{fv}_{item.row_id}_{v_key}")
+                    if u_btn.button("Fetch URL", key=f"mfetch_{fv}_{item.row_id}_{v_key}", width="stretch"):
+                        fetched = fetch_product_by_url(v_key, m_url, query=item_query, allow_playwright=allow_playwright)
+                        if fetched and fetched.unit_price > 0:
+                            fetched.stock_note = "Manual Entry"
+                            candidates_map.setdefault(item.row_id, {}).setdefault(v_key, []).insert(0, fetched)
+                            item.selected_options[v_key] = fetched
+                            st.session_state["fetch_version"] = st.session_state.get("fetch_version", 0) + 1
+                            st.success(f"Fetched: ₹{fetched.unit_price:.2f} (pk {fetched.pack_qty})")
+                            st.rerun()
+                        else:
+                            st.warning("Could not pull price from that URL — enter it manually below.")
+
+                    col_p, col_pk = st.columns(2)
+                    m_price = col_p.number_input("Listing Price (₹)", min_value=0.0, value=init_p, key=f"mp_{fv}_{item.row_id}_{v_key}")
+                    m_pack = col_pk.number_input("Pack Qty", min_value=1, value=init_pk, key=f"mpk_{fv}_{item.row_id}_{v_key}")
                     if m_price > 0:
                         item.selected_options[v_key] = ProductOption(
                             vendor=v_key, title=f"{item.name} (Manual)", url=m_url,
@@ -754,10 +1023,32 @@ if "bom_items" in st.session_state:
             for v_key, cart in result["carts"].items():
                 tag = "Trusted" if cart["trusted"] else "EXPERIMENTAL ⚠️"
                 gst_note = "" if cart.get("prices_include_gst", True) else f", incl. ₹{cart.get('gst', 0.0):.2f} GST"
-                st.subheader(
+                h_col, b_col = st.columns([3, 1], vertical_alignment="bottom")
+                h_col.subheader(
                     f"🛒 {cart['display_name']} [{tag}] — Store Total: ₹{cart['total']:.2f} "
                     f"(Parts: ₹{cart['subtotal']:.2f}{gst_note} + Shipping: ₹{cart['shipping']:.2f})"
                 )
+                v_cfg = runtime_vendors.get(v_key, {})
+                cart_url = (
+                    build_shopify_cart_url(v_cfg.get("base_url", ""), cart.get("cart_permalink_items", []))
+                    if v_cfg.get("platform_hint") == "shopify"
+                    else None
+                )
+                if cart_url:
+                    b_col.link_button(
+                        f"Open Pre-Filled Cart",
+                        cart_url,
+                        type="primary",
+                        icon=":material/shopping_cart:",
+                        width="stretch",
+                        help="Opens this store in your browser with the matched items & pack quantities already in the cart. Stops before checkout.",
+                    )
+                    missing_cnt = cart.get("missing_permalink_count", 0)
+                    if missing_cnt > 0:
+                        st.caption(f"{missing_cnt} item(s) lacked a Shopify variant ID (e.g., manual entry) — add those from the links below.")
+                elif v_cfg.get("platform_hint") != "shopify":
+                    b_col.caption("Add via links below (auto cart-fill planned for v2.1)")
+
                 st.dataframe(
                     pd.DataFrame(cart["items"]),
                     width="stretch",

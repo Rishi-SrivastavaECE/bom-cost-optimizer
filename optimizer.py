@@ -25,6 +25,9 @@ def _build_vendor_tiers(opt, use_bulk_tiers: bool, item_qty: int) -> list[tuple[
         tiers = [PriceTier(min_qty=mq, unit_price=p) for mq, p in sorted(dedup.items())]
         if tiers[0].min_qty > moq:
             tiers.insert(0, PriceTier(min_qty=moq, unit_price=float(opt.unit_price)))
+        else:
+            # Never let a tier-table regular price override a cheaper sale unit_price
+            tiers[0].unit_price = min(tiers[0].unit_price, float(opt.unit_price))
     else:
         tiers = [PriceTier(min_qty=moq, unit_price=float(opt.unit_price))]
 
@@ -57,6 +60,8 @@ def _build_carts(
             ship = float(cfg["shipping"]) if pay_ship_val[v] > 0.5 else 0.0
             gst_mult = 1.0 if cfg["prices_include_gst"] else (1.0 + float(cfg["gst_rate"]))
             lines = []
+            permalink_items: list[tuple[str, int]] = []
+            missing_permalink_count = 0
             parts_raw = 0.0
             for item in bom_items:
                 for key, val in qty_vals.items():
@@ -68,6 +73,10 @@ def _build_carts(
                         opt = item.selected_options[v]
                         line_raw = packs_bought * unit_p
                         parts_raw += line_raw
+                        if getattr(opt, "variant_id", None):
+                            permalink_items.append((str(opt.variant_id), packs_bought))
+                        else:
+                            missing_permalink_count += 1
                         lines.append({
                             "BOM Part": item.name,
                             "Needed": item.quantity,
@@ -92,6 +101,8 @@ def _build_carts(
                 "shipping": ship,
                 "total": store_total,
                 "items": lines,
+                "cart_permalink_items": permalink_items,
+                "missing_permalink_count": missing_permalink_count,
             }
 
     return {

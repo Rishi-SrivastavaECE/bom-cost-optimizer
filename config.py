@@ -1,3 +1,9 @@
+APP_VERSION = "2.0.0"
+GITHUB_RELEASES_API = "https://api.github.com/repos/Rishi-SrivastavaECE/bom-cost-optimizer/releases/latest"
+
+MAILERLITE_ACCOUNT_ID = "1527172"
+MAILERLITE_FORM_ID = "lEgnOJ"
+
 # Centralized links used across the app UI (swap store_survey for a Google Form / Tally URL anytime)
 LINKS = {
     "website": "https://www.siliconpen.com",
