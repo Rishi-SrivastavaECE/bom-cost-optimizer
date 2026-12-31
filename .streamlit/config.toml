@@ -13,15 +13,15 @@ showSidebarBorder = true
 [theme.dark]
 primaryColor = "#d97706"
 backgroundColor = "#060913"
-secondaryBackgroundColor = "#0c1222"
+secondaryBackgroundColor = "#111a30"
 textColor = "#f8fafc"
 linkColor = "#ff9f1c"
-borderColor = "#1e293b"
+borderColor = "#334155"
 codeBackgroundColor = "#111a30"
 codeTextColor = "#38bdf8"
 dataframeHeaderBackgroundColor = "#111a30"
 dataframeHeaderTextColor = "#f8fafc"
-dataframeBorderColor = "#1e293b"
+dataframeBorderColor = "#334155"
 chartCategoricalColors = ["#ff9f1c", "#38bdf8", "#10b981", "#f59e0b", "#ef4444", "#94a3b8"]
 
 [theme.dark.sidebar]
@@ -29,7 +29,7 @@ backgroundColor = "#0c1222"
 secondaryBackgroundColor = "#111a30"
 textColor = "#f8fafc"
 linkColor = "#ff9f1c"
-borderColor = "#1e293b"
+borderColor = "#334155"
 codeBackgroundColor = "#060913"
 codeTextColor = "#38bdf8"
 primaryColor = "#d97706"

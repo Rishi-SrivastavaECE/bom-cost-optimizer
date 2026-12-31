@@ -41,23 +41,56 @@ else:
         title="Manual cross-check required before ordering",
     )
 
-# --- 3-PATH LINKS (Technical / Non-Technical .exe / Store Survey) ---
-lc1, lc2, lc3 = st.columns(3)
-lc1.link_button(
-    "GitHub Repo (Technical — Full Control)",
-    LINKS["github_repo"],
-    width="stretch",
-)
-lc2.link_button(
-    "Windows .exe (Non-Technical — Soon)",
-    LINKS["windows_exe"],
-    width="stretch",
-)
-lc3.link_button(
-    "Store Survey (Add Your Region / Site)",
-    LINKS["store_survey"],
-    width="stretch",
-)
+# --- 3-PATH ACTION CARDS (High-visibility above the Demo) ---
+with st.container(border=True):
+    st.subheader("Get the Full Version or Suggest a Store")
+    lc1, lc2, lc3 = st.columns(3)
+    with lc1:
+        with st.container(border=True):
+            st.markdown("**Technical Users**")
+            st.caption("Full control, Playwright support (Robu.in), and one-click `.bat` launcher.")
+            st.link_button(
+                "Open GitHub Repo",
+                LINKS["github_repo"],
+                type="primary",
+                icon=":material/code:",
+                width="stretch",
+            )
+    with lc2:
+        with st.container(border=True):
+            st.markdown("**Non-Technical Users**")
+            st.caption("Standalone Windows `.exe` app (coming soon on GitHub Releases).")
+            st.link_button(
+                "Windows .exe Releases",
+                LINKS["windows_exe"],
+                type="primary",
+                icon=":material/download:",
+                width="stretch",
+            )
+    with lc3:
+        with st.container(border=True):
+            st.markdown("**Help Expand Stores**")
+            st.caption("Share your country and trusted local component websites.")
+            st.link_button(
+                "Open Store Survey",
+                LINKS["store_survey"],
+                type="primary",
+                icon=":material/rate_review:",
+                width="stretch",
+            )
+
+    with st.expander("How to submit the Store Survey (1 minute, no coding needed)"):
+        st.markdown(
+            "1. Click **Open Store Survey** above *(GitHub will ask you to sign in or create a free account — takes ~30 seconds)*.\n"
+            "2. You'll see a ready-made text box with simple prompts — just type next to each line:\n"
+            "   - **Country/Region:** *(e.g., India, USA, UK, Germany)*\n"
+            "   - **Trusted Store Name:** *(e.g., MakerBazar)*\n"
+            "   - **Store URL:** *(e.g., `https://makerbazar.in`)*\n"
+            "   - **Approx. Shipping Cost:** *(e.g., ₹60 flat, free above ₹999)*\n"
+            "   - **Prices include tax?:** *(Yes / No)*\n"
+            "3. Scroll down and click the green **Submit new issue** button. Done!"
+        )
+        st.caption("No account or want a simpler form? You can also reach out via [siliconpen.com](https://www.siliconpen.com).")
 
 SAMPLE_BOM_ROWS = [
     {"Designator": "U1", "Quantity": 1, "Value": "NE555P", "MPN": "NE555P", "Description": "Timer IC PDIP-8", "Footprint": "Package_DIP:DIP-8_W7.62mm"},
