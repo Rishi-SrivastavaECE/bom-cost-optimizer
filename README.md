@@ -8,13 +8,14 @@ A Streamlit app that takes an electronics Bill of Materials (BOM), fetches live 
 
 ---
 
-## 3 Ways to Use It
+## Editions
 
-| Path | Best For | Details |
+| Edition | Best For | Details |
 |---|---|---|
-| **1. Hosted Web Demo** | Quick preview | Live on Streamlit Community Cloud. Limited by cloud hosting (JS/bot-protected stores like Robu.in may return 0 results), though Shopify-based stores may work well online. |
-| **2. GitHub Repo + Launcher** | Technical users (Full control) | Clone/download this repo and double-click `Run_BOM_Optimizer.bat` (Windows) or run the commands below. Full Playwright support and editable configs. |
-| **3. Windows `.exe`** | Non-technical users | Download **`v1.0.0`** from [GitHub Releases](https://github.com/Rishi-SrivastavaECE/bom-cost-optimizer/releases), extract, and double-click `BOMCostOptimizer.exe`. |
+| **Hosted Web Demo** | Quick preview | Live on Streamlit Community Cloud. Limited by cloud hosting (JS/bot-protected stores like Robu.in may return 0 results), though Shopify-based stores may work well online. |
+| **GitHub Repo (Free)** | Technical users (Full control) | Clone/download this repo and double-click `Run_BOM_Optimizer.bat` (Windows) or run the commands below. Full Playwright support and editable configs. |
+| **Free App (`.exe`)** | Non-technical users | Download the latest standalone Windows build from [GitHub Releases](https://github.com/Rishi-SrivastavaECE/bom-cost-optimizer/releases), extract, and double-click `BOMCostOptimizer.exe`. |
+| **Paid Pro Version** | Power builders & labs | *Coming soon* — guided UI, local SQLite database & BOM history, parts inventory tracking, universal BOM importers, and expanded cart automation. Follow updates at [siliconpen.com](https://www.siliconpen.com). |
 
 Want your country or trusted store added? Submit it via the **[Store Survey](https://github.com/Rishi-SrivastavaECE/bom-cost-optimizer/issues/new?title=Store+Suggestion)**.
 

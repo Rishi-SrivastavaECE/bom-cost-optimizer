@@ -237,14 +237,14 @@ else:
     )
 
 if not IS_DESKTOP:
-    # --- 3-PATH ACTION CARDS (High-visibility above the Demo) ---
+    # --- ACTION CARDS (Free App / GitHub / Paid Pro / Store Survey) ---
     with st.container(border=True):
-        st.subheader("Get the Full Version or Suggest a Store")
-        lc1, lc2, lc3 = st.columns(3)
+        st.subheader("Get the App, Go Pro, or Suggest a Store")
+        lc1, lc2, lc3, lc4 = st.columns(4)
         with lc1:
             with st.container(border=True):
-                st.markdown("**Technical Users**")
-                st.caption("Full control, Playwright support (Robu.in), and one-click `.bat` launcher.")
+                st.markdown("**GitHub (Free)**")
+                st.caption("Open-source repo, Playwright support, and `.bat` launcher.")
                 st.link_button(
                     "Open GitHub Repo",
                     LINKS["github_repo"],
@@ -254,10 +254,10 @@ if not IS_DESKTOP:
                 )
         with lc2:
             with st.container(border=True):
-                st.markdown("**Non-Technical Users**")
-                st.caption("Standalone Windows `.exe` app — v1.0.0 live on GitHub Releases.")
+                st.markdown("**Free App (.exe)**")
+                st.caption("Standalone Windows app with no Python or Git needed.")
                 st.link_button(
-                    "Download Windows .exe (v1.0.0)",
+                    "Download Free App",
                     LINKS["windows_exe"],
                     type="primary",
                     icon=":material/download:",
@@ -265,7 +265,18 @@ if not IS_DESKTOP:
                 )
         with lc3:
             with st.container(border=True):
-                st.markdown("**Help Expand Stores**")
+                st.markdown("**Paid Pro (Soon)**")
+                st.caption("Guided UI, local lab inventory, BOM history & cart automation.")
+                st.link_button(
+                    "Get Notified",
+                    LINKS["website"],
+                    type="secondary",
+                    icon=":material/star:",
+                    width="stretch",
+                )
+        with lc4:
+            with st.container(border=True):
+                st.markdown("**Store Survey**")
                 st.caption("Share your country and trusted local component websites.")
                 st.link_button(
                     "Open Store Survey",
