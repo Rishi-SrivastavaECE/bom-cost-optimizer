@@ -91,9 +91,9 @@ if not IS_DESKTOP:
         with lc2:
             with st.container(border=True):
                 st.markdown("**Non-Technical Users**")
-                st.caption("Standalone Windows `.exe` app (coming soon on GitHub Releases).")
+                st.caption("Standalone Windows `.exe` app — v1.0.0 live on GitHub Releases.")
                 st.link_button(
-                    "Windows .exe Releases",
+                    "Download Windows .exe (v1.0.0)",
                     LINKS["windows_exe"],
                     type="primary",
                     icon=":material/download:",

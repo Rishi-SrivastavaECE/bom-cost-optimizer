@@ -14,7 +14,7 @@ A Streamlit app that takes an electronics Bill of Materials (BOM), fetches live 
 |---|---|---|
 | **1. Hosted Web Demo** | Quick preview | Live on Streamlit Community Cloud. Limited by cloud hosting (JS/bot-protected stores like Robu.in may return 0 results), though Shopify-based stores may work well online. |
 | **2. GitHub Repo + Launcher** | Technical users (Full control) | Clone/download this repo and double-click `Run_BOM_Optimizer.bat` (Windows) or run the commands below. Full Playwright support and editable configs. |
-| **3. Windows `.exe`** | Non-technical users | Standalone desktop build coming soon under [GitHub Releases](https://github.com/Rishi-SrivastavaECE/bom-cost-optimizer/releases). |
+| **3. Windows `.exe`** | Non-technical users | Download **`v1.0.0`** from [GitHub Releases](https://github.com/Rishi-SrivastavaECE/bom-cost-optimizer/releases), extract, and double-click `BOMCostOptimizer.exe`. |
 
 Want your country or trusted store added? Submit it via the **[Store Survey](https://github.com/Rishi-SrivastavaECE/bom-cost-optimizer/issues/new?title=Store+Suggestion)**.
 
