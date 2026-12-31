@@ -2,7 +2,7 @@ import re
 from dataclasses import asdict
 import pandas as pd
 import streamlit as st
-from config import VENDORS
+from config import LINKS, VENDORS
 from models import BOMItem, PriceTier, ProductOption
 from scrapers.generic_store import PLAYWRIGHT_AVAILABLE, search_vendor
 from diagnostics import (
@@ -14,15 +14,49 @@ from diagnostics import (
 )
 from optimizer import compare_combinations, optimize_bom
 
-st.set_page_config(page_title="BOM Cost Optimizer · Silicon Pen", layout="wide")
-st.title("Electronic Component BOM Optimizer")
+st.set_page_config(page_title="BOM Cost Optimizer (Demo) · Silicon Pen", layout="wide")
+st.title("Electronic Component BOM Optimizer (DEMO)")
 st.markdown(
-    "Built by **Rishi Srivastava** · [Silicon Pen](https://www.siliconpen.com) — "
-    "Upload a KiCad or custom BOM CSV/Excel file to compare live prices across Indian electronics stores "
+    f"Built by **Rishi Srivastava** · [Silicon Pen]({LINKS['website']}) — "
+    "Upload a KiCad or custom BOM CSV/Excel file to compare live prices across electronics stores "
     "and compute the cheapest multi-site cart including shipping, GST, and pack sizes."
 )
-st.caption(
-    "Always verify exact component values, package type (SMD vs through-hole), pack size, and stock on each store page before ordering."
+
+if not PLAYWRIGHT_AVAILABLE:
+    st.warning(
+        "This hosted web app is a **DEMO**. The hosting platform limits headless-browser scraping and "
+        "triggers bot protection on some stores (such as **Robu.in**), so certain stores may return **0 results** "
+        "and you **might not get the absolute cheapest price**. "
+        "However, **if your selected stores aren't limited** (for example, Shopify-based stores like Robocraze, "
+        "Quartz Components, MakerBazar, or Tomson Electronics), **it may still work well for you online**. "
+        "For full store coverage and control, use the local options below. "
+        "**You MUST cross-check every part, value, package, pack size, stock status, and price before ordering.**",
+        title="DEMO — hosted limits apply (manual cross-check required)",
+    )
+else:
+    st.warning(
+        "This is a **DEMO / preview** of the live optimizer. Live-scraped results may include fuzzy/wrong matches "
+        "(wrong value, SMD vs through-hole, or assortment kits) and prices/stock change frequently. "
+        "**You MUST cross-check every part, value, package, pack size, stock status, and price before ordering.**",
+        title="Manual cross-check required before ordering",
+    )
+
+# --- 3-PATH LINKS (Technical / Non-Technical .exe / Store Survey) ---
+lc1, lc2, lc3 = st.columns(3)
+lc1.link_button(
+    "GitHub Repo (Technical — Full Control)",
+    LINKS["github_repo"],
+    width="stretch",
+)
+lc2.link_button(
+    "Windows .exe (Non-Technical — Soon)",
+    LINKS["windows_exe"],
+    width="stretch",
+)
+lc3.link_button(
+    "Store Survey (Add Your Region / Site)",
+    LINKS["store_survey"],
+    width="stretch",
 )
 
 SAMPLE_BOM_ROWS = [
@@ -145,13 +179,7 @@ def _first_present(row: pd.Series, keys: list[str]) -> str:
 
 
 # --- SIDEBAR SETTINGS ---
-st.sidebar.header("Settings & Extra Charges")
-has_experimental_vendors = any(not cfg["trusted"] for cfg in VENDORS.values())
-include_experimental = (
-    st.sidebar.checkbox("Include Experimental Sites (Risky)", value=False)
-    if has_experimental_vendors
-    else False
-)
+st.sidebar.header("Settings & Stores")
 use_bulk_tiers = st.sidebar.checkbox("Enable Bulk Price Breaks (Experimental)", value=False)
 
 if PLAYWRIGHT_AVAILABLE:
@@ -162,33 +190,101 @@ if PLAYWRIGHT_AVAILABLE:
     )
 else:
     allow_playwright = False
-    st.sidebar.info(
+    st.sidebar.caption(
         "Headless browser (Playwright) is unavailable on this host. "
-        "Shopify stores (Robocraze, Quartz Components) work normally; JS-only/protected stores "
-        "like Robu.in may return no results — run locally with Playwright for full coverage."
+        "Shopify stores work over HTTP; JS/protected stores may return 0 results online."
     )
 
 if st.sidebar.button("Clear Price Cache (30 min TTL)", key="clear_cache_btn"):
     _cached_search_dicts.clear()
     st.sidebar.success("Price cache cleared.")
 
-st.sidebar.subheader("Shipping & GST Overrides")
+# Initialize session store for user-added custom stores
+if "custom_vendors" not in st.session_state:
+    st.session_state["custom_vendors"] = {}
+
+st.sidebar.subheader("Choose Stores (Opt-in / Opt-out)")
+st.sidebar.caption("Trusted stores are ON by default. Check any additional store to test it.")
+all_vendors = {**VENDORS, **st.session_state["custom_vendors"]}
 runtime_vendors = {}
-for k, cfg in VENDORS.items():
-    if not cfg["trusted"] and not include_experimental:
-        continue
-    tag = "Trusted" if cfg["trusted"] else "EXPERIMENTAL"
-    with st.sidebar.expander(f"{cfg['display_name']} [{tag}]"):
-        ship = st.number_input("Delivery Charge (₹)", value=float(cfg["shipping"]), key=f"ship_{k}")
-        free_min = st.number_input("Free Shipping Above (₹, 0=never)", value=float(cfg["free_shipping_min"]), key=f"free_{k}")
-        incl_gst = st.checkbox("Prices already include GST", value=cfg["prices_include_gst"], key=f"gst_{k}")
-        runtime_vendors[k] = {**cfg, "shipping": ship, "free_shipping_min": free_min, "prices_include_gst": incl_gst}
+
+for k, cfg in all_vendors.items():
+    is_trusted = cfg.get("trusted", False)
+    tag = "Trusted" if is_trusted else "Experimental"
+    enabled = st.sidebar.checkbox(
+        f"{cfg['display_name']} ({tag})",
+        value=is_trusted,
+        key=f"enable_{k}",
+        help=cfg.get("note", "User-added custom store (untested)."),
+    )
+    if enabled:
+        with st.sidebar.expander(f"Charges: {cfg['display_name']}"):
+            ship = st.number_input("Delivery Charge (₹)", value=float(cfg["shipping"]), key=f"ship_{k}")
+            free_min = st.number_input("Free Shipping Above (₹, 0=never)", value=float(cfg["free_shipping_min"]), key=f"free_{k}")
+            incl_gst = st.checkbox("Prices already include GST", value=cfg["prices_include_gst"], key=f"gst_{k}")
+            if k in st.session_state["custom_vendors"]:
+                if st.button("Remove custom store", key=f"rm_{k}"):
+                    st.session_state["custom_vendors"].pop(k, None)
+                    st.rerun()
+            runtime_vendors[k] = {**cfg, "shipping": ship, "free_shipping_min": free_min, "prices_include_gst": incl_gst}
+
+# --- EXPERIMENTAL: ADD CUSTOM STORE ---
+with st.sidebar.expander("Add Custom Store (Experimental)"):
+    st.caption("Untested — works best on Shopify or WooCommerce stores. No guarantee it works right away.")
+    cs_name = st.text_input("Store name", placeholder="My Local Store", key="cs_name")
+    cs_base = st.text_input("Store homepage URL", placeholder="https://example.com", key="cs_base")
+    cs_platform = st.selectbox("Platform hint", ["shopify", "woocommerce", "generic"], key="cs_platform")
+    cs_search = st.text_input(
+        "Search URL template (optional)",
+        placeholder="https://example.com/search?q={query}",
+        help="Must contain {query}. Leave blank to auto-build for Shopify or WooCommerce.",
+        key="cs_search",
+    )
+    cs_ship = st.number_input("Delivery Charge (₹)", min_value=0.0, value=60.0, key="cs_ship")
+    cs_gst = st.checkbox("Prices include GST", value=True, key="cs_gst")
+    if st.button("Add Store", key="cs_add_btn"):
+        base_clean = cs_base.strip().rstrip("/")
+        name_clean = cs_name.strip()
+        if not name_clean or not base_clean.startswith(("http://", "https://")):
+            st.error("Enter a store name and a full http(s) homepage URL.")
+        else:
+            search_tmpl = cs_search.strip()
+            if not search_tmpl:
+                if cs_platform == "shopify":
+                    search_tmpl = f"{base_clean}/search?q={{query}}&type=product"
+                elif cs_platform == "woocommerce":
+                    search_tmpl = f"{base_clean}/?s={{query}}&post_type=product"
+                else:
+                    search_tmpl = f"{base_clean}/search?q={{query}}"
+            if "{query}" not in search_tmpl:
+                st.error("Search URL template must contain `{query}`.")
+            else:
+                slug = re.sub(r"[^a-z0-9]+", "_", name_clean.lower()).strip("_") or "store"
+                v_key = f"custom_{slug}"
+                st.session_state["custom_vendors"][v_key] = {
+                    "display_name": name_clean,
+                    "base_url": base_clean,
+                    "search_url": search_tmpl,
+                    "trusted": False,
+                    "shipping": float(cs_ship),
+                    "free_shipping_min": 0.0,
+                    "gst_rate": 0.18,
+                    "prices_include_gst": bool(cs_gst),
+                    "platform_hint": cs_platform,
+                    "note": "Custom user-added store (untested).",
+                }
+                st.session_state[f"enable_{v_key}"] = True
+                st.success(f"Added {name_clean}!")
+                st.rerun()
+
+if not runtime_vendors:
+    st.sidebar.warning("Select at least one store above.")
 
 st.sidebar.divider()
 st.sidebar.markdown(
     "**About**\n\n"
     "Created by **Rishi Srivastava**\n\n"
-    "[siliconpen.com](https://www.siliconpen.com) — Electronics & embedded systems guides from first principles."
+    f"[siliconpen.com]({LINKS['website']}) — Electronics & embedded systems guides from first principles."
 )
 
 # --- DIAGNOSTIC PANEL (outside the vendor loop) ---
@@ -283,7 +379,7 @@ if "bom_df" in st.session_state:
     ].reset_index(drop=True)
     st.info(f"Ready to search **{len(active_df)}** active BOM line items across **{len(runtime_vendors)}** sites (results cached for 30 min).")
 
-    if st.button("Fetch Prices from All Selected Sites", type="primary", disabled=(len(active_df) == 0)):
+    if st.button("Fetch Prices from All Selected Sites", type="primary", disabled=(len(active_df) == 0 or not runtime_vendors)):
         bom_items = []
         candidates_map = {}
         progress = st.progress(0)
@@ -412,7 +508,7 @@ with st.expander("Statistical Stability Troubleshooter (Test Variance & Trends)"
                     _troubleshoot_active_df,
                     runtime_vendors,
                     num_trials=int(stat_n_bom),
-                    include_experimental=include_experimental,
+                    include_experimental=True,
                     use_bulk_tiers=use_bulk_tiers,
                     max_results=5,
                     parse_qty_fn=_parse_int_qty,
@@ -548,10 +644,10 @@ if "bom_items" in st.session_state:
     st.header("3. Cheapest Multi-Site Combination")
     if st.button("Calculate Cheapest Combination Across All Sites", type="primary"):
         st.session_state["opt_result"] = optimize_bom(
-            bom_items, runtime_vendors, include_experimental, use_bulk_tiers
+            bom_items, runtime_vendors, include_experimental=True, use_bulk_tiers=use_bulk_tiers
         )
         st.session_state["opt_comparison"] = compare_combinations(
-            bom_items, runtime_vendors, include_experimental, use_bulk_tiers
+            bom_items, runtime_vendors, include_experimental=True, use_bulk_tiers=use_bulk_tiers
         )
 
     if "opt_result" in st.session_state:

@@ -1,3 +1,16 @@
+# Centralized links used across the app UI (swap store_survey for a Google Form / Tally URL anytime)
+LINKS = {
+    "website": "https://www.siliconpen.com",
+    "github_repo": "https://github.com/Rishi-SrivastavaECE/bom-cost-optimizer",
+    "windows_exe": "https://github.com/Rishi-SrivastavaECE/bom-cost-optimizer/releases",
+    "store_survey": (
+        "https://github.com/Rishi-SrivastavaECE/bom-cost-optimizer/issues/new"
+        "?title=Store+Suggestion&body=Country%2FRegion%3A%0ATrusted+Store+Name%3A%0A"
+        "Store+URL%3A%0AApprox.+Shipping+Cost%3A%0APrices+include+tax%3F+(Yes%2FNo)%3A"
+    ),
+}
+
+# Trusted stores are checked ON by default; other common stores are opt-in (experimental/unverified).
 VENDORS = {
     "robu": {
         "display_name": "Robu.in",
@@ -5,10 +18,11 @@ VENDORS = {
         "search_url": "https://robu.in/?s={query}&post_type=product",
         "trusted": True,
         "shipping": 50.0,
-        "free_shipping_min": 0.0,   # Set > 0 if you want free shipping threshold
+        "free_shipping_min": 0.0,
         "gst_rate": 0.18,
-        "prices_include_gst": True, # Adjust if site shows excl. GST on product page
+        "prices_include_gst": True,
         "platform_hint": "woocommerce",
+        "note": "JS-rendered; works best locally with Playwright.",
     },
     "robocraze": {
         "display_name": "Robocraze",
@@ -20,6 +34,7 @@ VENDORS = {
         "gst_rate": 0.18,
         "prices_include_gst": True,
         "platform_hint": "shopify",
+        "note": "Shopify JSON API; works online and locally.",
     },
     "quartz": {
         "display_name": "Quartz Components",
@@ -31,5 +46,103 @@ VENDORS = {
         "gst_rate": 0.18,
         "prices_include_gst": True,
         "platform_hint": "shopify",
+        "note": "Shopify JSON API; works online and locally.",
+    },
+    # --- Additional common Indian electronics stores (opt-in, unverified defaults) ---
+    "makerbazar": {
+        "display_name": "MakerBazar",
+        "base_url": "https://makerbazar.in",
+        "search_url": "https://makerbazar.in/search?q={query}&type=product",
+        "trusted": False,
+        "shipping": 60.0,
+        "free_shipping_min": 0.0,
+        "gst_rate": 0.18,
+        "prices_include_gst": True,
+        "platform_hint": "shopify",
+        "note": "Shopify JSON API (experimental).",
+    },
+    "tomsonelectronics": {
+        "display_name": "Tomson Electronics",
+        "base_url": "https://www.tomsonelectronics.com",
+        "search_url": "https://www.tomsonelectronics.com/search?q={query}&type=product",
+        "trusted": False,
+        "shipping": 60.0,
+        "free_shipping_min": 0.0,
+        "gst_rate": 0.18,
+        "prices_include_gst": True,
+        "platform_hint": "shopify",
+        "note": "Shopify JSON API (experimental).",
+    },
+    "electronicscomp": {
+        "display_name": "ElectronicsComp",
+        "base_url": "https://www.electronicscomp.com",
+        "search_url": "https://www.electronicscomp.com/index.php?route=product/search&search={query}",
+        "trusted": False,
+        "shipping": 60.0,
+        "free_shipping_min": 0.0,
+        "gst_rate": 0.18,
+        "prices_include_gst": True,
+        "platform_hint": "generic",
+        "note": "OpenCart HTML scraper (experimental).",
+    },
+    "evelta": {
+        "display_name": "Evelta",
+        "base_url": "https://evelta.com",
+        "search_url": "https://evelta.com/search.php?search_query={query}",
+        "trusted": False,
+        "shipping": 75.0,
+        "free_shipping_min": 0.0,
+        "gst_rate": 0.18,
+        "prices_include_gst": False,
+        "platform_hint": "generic",
+        "note": "Generic HTML scraper (experimental; check GST).",
+    },
+    "hubtronics": {
+        "display_name": "Hubtronics",
+        "base_url": "https://hubtronics.in",
+        "search_url": "https://hubtronics.in/index.php?route=product/search&search={query}",
+        "trusted": False,
+        "shipping": 60.0,
+        "free_shipping_min": 0.0,
+        "gst_rate": 0.18,
+        "prices_include_gst": True,
+        "platform_hint": "generic",
+        "note": "OpenCart HTML scraper (experimental).",
+    },
+    "thingbits": {
+        "display_name": "Thingbits",
+        "base_url": "https://www.thingbits.in",
+        "search_url": "https://www.thingbits.in/products?q={query}",
+        "trusted": False,
+        "shipping": 60.0,
+        "free_shipping_min": 0.0,
+        "gst_rate": 0.18,
+        "prices_include_gst": True,
+        "platform_hint": "generic",
+        "note": "Generic HTML scraper (experimental).",
+    },
+    "probots": {
+        "display_name": "Probots",
+        "base_url": "https://probots.co.in",
+        "search_url": "https://probots.co.in/search?q={query}&type=product",
+        "trusted": False,
+        "shipping": 60.0,
+        "free_shipping_min": 0.0,
+        "gst_rate": 0.18,
+        "prices_include_gst": True,
+        "platform_hint": "generic",
+        "note": "Generic HTML scraper (experimental).",
+    },
+    "sharvielectronics": {
+        "display_name": "Sharvi Electronics",
+        "base_url": "https://sharvielectronics.com",
+        "search_url": "https://sharvielectronics.com/?s={query}&post_type=product",
+        "trusted": False,
+        "shipping": 60.0,
+        "free_shipping_min": 0.0,
+        "gst_rate": 0.18,
+        "prices_include_gst": True,
+        "platform_hint": "woocommerce",
+        "note": "WooCommerce HTML scraper (experimental).",
     },
 }
