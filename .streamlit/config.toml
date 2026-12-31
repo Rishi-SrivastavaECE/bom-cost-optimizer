@@ -1,0 +1,59 @@
+[theme]
+# Shared brand typography and geometry inspired by siliconpen.com
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "Poppins:https://fonts.googleapis.com/css2?family=Poppins:wght@600;700&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+baseRadius = "8px"
+buttonRadius = "8px"
+linkUnderline = false
+paddingTop = "1.5rem"
+paddingBottom = "2.5rem"
+showSidebarBorder = true
+
+[theme.dark]
+primaryColor = "#d97706"
+backgroundColor = "#060913"
+secondaryBackgroundColor = "#0c1222"
+textColor = "#f8fafc"
+linkColor = "#ff9f1c"
+borderColor = "#1e293b"
+codeBackgroundColor = "#111a30"
+codeTextColor = "#38bdf8"
+dataframeHeaderBackgroundColor = "#111a30"
+dataframeHeaderTextColor = "#f8fafc"
+dataframeBorderColor = "#1e293b"
+chartCategoricalColors = ["#ff9f1c", "#38bdf8", "#10b981", "#f59e0b", "#ef4444", "#94a3b8"]
+
+[theme.dark.sidebar]
+backgroundColor = "#0c1222"
+secondaryBackgroundColor = "#111a30"
+textColor = "#f8fafc"
+linkColor = "#ff9f1c"
+borderColor = "#1e293b"
+codeBackgroundColor = "#060913"
+codeTextColor = "#38bdf8"
+primaryColor = "#d97706"
+
+[theme.light]
+primaryColor = "#d97706"
+backgroundColor = "#f8fafc"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#0f172a"
+linkColor = "#b45309"
+borderColor = "#cbd5e1"
+codeBackgroundColor = "#f1f5f9"
+codeTextColor = "#0f172a"
+dataframeHeaderBackgroundColor = "#0f172a"
+dataframeHeaderTextColor = "#f8fafc"
+dataframeBorderColor = "#cbd5e1"
+chartCategoricalColors = ["#d97706", "#0284c7", "#059669", "#f59e0b", "#dc2626", "#64748b"]
+
+[theme.light.sidebar]
+backgroundColor = "#f1f5f9"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#0f172a"
+linkColor = "#b45309"
+borderColor = "#cbd5e1"
+codeBackgroundColor = "#e2e8f0"
+codeTextColor = "#0f172a"
+primaryColor = "#d97706"
