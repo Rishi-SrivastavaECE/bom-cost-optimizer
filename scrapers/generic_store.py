@@ -67,6 +67,34 @@ HEADERS = {
 }
 
 
+_SELECTED_CHANNEL: str | None = None
+_CHANNEL_RESOLVED = False
+
+
+def _launch_browser(p):
+    """Launches Playwright using bundled Chromium, falling back to system Edge or Chrome."""
+    global _SELECTED_CHANNEL, _CHANNEL_RESOLVED
+    candidates = [_SELECTED_CHANNEL] if _CHANNEL_RESOLVED else [None, "msedge", "chrome"]
+    last_err = None
+    for ch in candidates:
+        try:
+            browser = (
+                p.chromium.launch(headless=True)
+                if ch is None
+                else p.chromium.launch(headless=True, channel=ch)
+            )
+            _SELECTED_CHANNEL = ch
+            _CHANNEL_RESOLVED = True
+            return browser
+        except Exception as e:
+            last_err = e
+    raise RuntimeError(
+        "No compatible browser found for Playwright. "
+        "Install Microsoft Edge, Google Chrome, or run 'playwright install chromium'. "
+        f"Last error: {last_err}"
+    )
+
+
 def _playwright_fetch(url: str, wait_for_products: bool = False) -> tuple[int, str, str]:
     """Runs Playwright in a separate thread to avoid Streamlit asyncio loop conflicts on Windows."""
     if not PLAYWRIGHT_AVAILABLE or sync_playwright is None:
@@ -74,7 +102,7 @@ def _playwright_fetch(url: str, wait_for_products: bool = False) -> tuple[int, s
 
     def _run():
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
+            browser = _launch_browser(p)
             context = browser.new_context(user_agent=HEADERS["User-Agent"])
             page = context.new_page()
             resp = page.goto(url, wait_until="domcontentloaded", timeout=25000)

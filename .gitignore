@@ -6,3 +6,7 @@ venv/
 .streamlit/secrets.toml
 *.csv
 !sample_bom.csv
+build/
+dist/
+*.spec
+*.zip

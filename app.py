@@ -1,4 +1,6 @@
+import os
 import re
+import sys
 from dataclasses import asdict
 import pandas as pd
 import streamlit as st
@@ -14,15 +16,44 @@ from diagnostics import (
 )
 from optimizer import compare_combinations, optimize_bom
 
-st.set_page_config(page_title="BOM Cost Optimizer (Demo) · Silicon Pen", layout="wide")
-st.title("Electronic Component BOM Optimizer (DEMO)")
+APP_MODE = os.getenv(
+    "APP_MODE",
+    "desktop" if getattr(sys, "frozen", False) else ("demo" if not PLAYWRIGHT_AVAILABLE else "local"),
+).lower()
+IS_DESKTOP = APP_MODE == "desktop"
+
+st.set_page_config(
+    page_title=(
+        "BOM Cost Optimizer · Silicon Pen"
+        if IS_DESKTOP
+        else "BOM Cost Optimizer (Demo) · Silicon Pen"
+    ),
+    layout="wide",
+)
+st.title(
+    "Electronic Component BOM Optimizer"
+    if IS_DESKTOP
+    else "Electronic Component BOM Optimizer (DEMO)"
+)
 st.markdown(
     f"Built by **Rishi Srivastava** · [Silicon Pen]({LINKS['website']}) — "
     "Upload a KiCad or custom BOM CSV/Excel file to compare live prices across electronics stores "
     "and compute the cheapest multi-site cart including shipping, GST, and pack sizes."
 )
 
-if not PLAYWRIGHT_AVAILABLE:
+if IS_DESKTOP:
+    st.warning(
+        "Running in **local desktop mode** (uses your installed browser for JS-rendered stores like **Robu.in**). "
+        "Live-scraped results may include fuzzy/wrong matches (wrong value, SMD vs through-hole, or assortment kits) "
+        "and store prices/stock change frequently. "
+        "**You MUST cross-check every part, value, package, pack size, stock status, and price before ordering.**",
+        title="Desktop mode — manual cross-check required",
+    )
+    dc1, dc2, dc3 = st.columns(3)
+    dc1.link_button("Check for Updates", LINKS["windows_exe"], type="secondary", icon=":material/update:", width="stretch")
+    dc2.link_button("Store Survey", LINKS["store_survey"], type="secondary", icon=":material/rate_review:", width="stretch")
+    dc3.link_button("Visit Silicon Pen", LINKS["website"], type="secondary", icon=":material/open_in_new:", width="stretch")
+elif not PLAYWRIGHT_AVAILABLE:
     st.warning(
         "This hosted web app is a **DEMO**. The hosting platform limits headless-browser scraping and "
         "triggers bot protection on some stores (such as **Robu.in**), so certain stores may return **0 results** "
@@ -41,56 +72,57 @@ else:
         title="Manual cross-check required before ordering",
     )
 
-# --- 3-PATH ACTION CARDS (High-visibility above the Demo) ---
-with st.container(border=True):
-    st.subheader("Get the Full Version or Suggest a Store")
-    lc1, lc2, lc3 = st.columns(3)
-    with lc1:
-        with st.container(border=True):
-            st.markdown("**Technical Users**")
-            st.caption("Full control, Playwright support (Robu.in), and one-click `.bat` launcher.")
-            st.link_button(
-                "Open GitHub Repo",
-                LINKS["github_repo"],
-                type="primary",
-                icon=":material/code:",
-                width="stretch",
-            )
-    with lc2:
-        with st.container(border=True):
-            st.markdown("**Non-Technical Users**")
-            st.caption("Standalone Windows `.exe` app (coming soon on GitHub Releases).")
-            st.link_button(
-                "Windows .exe Releases",
-                LINKS["windows_exe"],
-                type="primary",
-                icon=":material/download:",
-                width="stretch",
-            )
-    with lc3:
-        with st.container(border=True):
-            st.markdown("**Help Expand Stores**")
-            st.caption("Share your country and trusted local component websites.")
-            st.link_button(
-                "Open Store Survey",
-                LINKS["store_survey"],
-                type="primary",
-                icon=":material/rate_review:",
-                width="stretch",
-            )
+if not IS_DESKTOP:
+    # --- 3-PATH ACTION CARDS (High-visibility above the Demo) ---
+    with st.container(border=True):
+        st.subheader("Get the Full Version or Suggest a Store")
+        lc1, lc2, lc3 = st.columns(3)
+        with lc1:
+            with st.container(border=True):
+                st.markdown("**Technical Users**")
+                st.caption("Full control, Playwright support (Robu.in), and one-click `.bat` launcher.")
+                st.link_button(
+                    "Open GitHub Repo",
+                    LINKS["github_repo"],
+                    type="primary",
+                    icon=":material/code:",
+                    width="stretch",
+                )
+        with lc2:
+            with st.container(border=True):
+                st.markdown("**Non-Technical Users**")
+                st.caption("Standalone Windows `.exe` app (coming soon on GitHub Releases).")
+                st.link_button(
+                    "Windows .exe Releases",
+                    LINKS["windows_exe"],
+                    type="primary",
+                    icon=":material/download:",
+                    width="stretch",
+                )
+        with lc3:
+            with st.container(border=True):
+                st.markdown("**Help Expand Stores**")
+                st.caption("Share your country and trusted local component websites.")
+                st.link_button(
+                    "Open Store Survey",
+                    LINKS["store_survey"],
+                    type="primary",
+                    icon=":material/rate_review:",
+                    width="stretch",
+                )
 
-    with st.expander("How to submit the Store Survey (1 minute, no coding needed)"):
-        st.markdown(
-            "1. Click **Open Store Survey** above *(GitHub will ask you to sign in or create a free account — takes ~30 seconds)*.\n"
-            "2. You'll see a ready-made text box with simple prompts — just type next to each line:\n"
-            "   - **Country/Region:** *(e.g., India, USA, UK, Germany)*\n"
-            "   - **Trusted Store Name:** *(e.g., MakerBazar)*\n"
-            "   - **Store URL:** *(e.g., `https://makerbazar.in`)*\n"
-            "   - **Approx. Shipping Cost:** *(e.g., ₹60 flat, free above ₹999)*\n"
-            "   - **Prices include tax?:** *(Yes / No)*\n"
-            "3. Scroll down and click the green **Submit new issue** button. Done!"
-        )
-        st.caption("No account or want a simpler form? You can also reach out via [siliconpen.com](https://www.siliconpen.com).")
+        with st.expander("How to submit the Store Survey (1 minute, no coding needed)"):
+            st.markdown(
+                "1. Click **Open Store Survey** above *(GitHub will ask you to sign in or create a free account — takes ~30 seconds)*.\n"
+                "2. You'll see a ready-made text box with simple prompts — just type next to each line:\n"
+                "   - **Country/Region:** *(e.g., India, USA, UK, Germany)*\n"
+                "   - **Trusted Store Name:** *(e.g., MakerBazar)*\n"
+                "   - **Store URL:** *(e.g., `https://makerbazar.in`)*\n"
+                "   - **Approx. Shipping Cost:** *(e.g., ₹60 flat, free above ₹999)*\n"
+                "   - **Prices include tax?:** *(Yes / No)*\n"
+                "3. Scroll down and click the green **Submit new issue** button. Done!"
+            )
+            st.caption("No account or want a simpler form? You can also reach out via [siliconpen.com](https://www.siliconpen.com).")
 
 SAMPLE_BOM_ROWS = [
     {"Designator": "U1", "Quantity": 1, "Value": "NE555P", "MPN": "NE555P", "Description": "Timer IC PDIP-8", "Footprint": "Package_DIP:DIP-8_W7.62mm"},
