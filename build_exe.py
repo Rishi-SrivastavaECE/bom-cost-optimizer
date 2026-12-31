@@ -42,7 +42,7 @@ def main() -> None:
         "--noconfirm",
         "--clean",
         "--onedir",
-        "--console",
+        "--windowed",
         "--name", APP_NAME,
         *(["--icon", str(ico_path)] if ico_path.exists() else []),
         "--collect-all", "streamlit",
@@ -84,13 +84,13 @@ def main() -> None:
     app_folder = DIST_DIR / APP_NAME
     # Add a quick user-facing README inside the zip
     (app_folder / "README_FIRST.txt").write_text(
-        "Electronic Component BOM Optimizer - Silicon Pen\n"
-        "=================================================\n\n"
-        "1. Double-click BOMCostOptimizer.exe to launch.\n"
+        "Silicon Pen BOM Studio (Free)\n"
+        "=============================\n\n"
+        "1. Double-click BOMCostOptimizer.exe to launch (no terminal window).\n"
         "2. If Windows shows 'Windows protected your PC' (unsigned app),\n"
         "   click 'More info' -> 'Run anyway'.\n"
-        "3. Your browser opens automatically. Keep the console window open\n"
-        "   while using the app, and close it when you are done.\n"
+        "3. The app opens in its own clean window. Closing that window\n"
+        "   automatically shuts down the app in the background.\n"
         "4. Uses your installed Microsoft Edge or Google Chrome for\n"
         "   JS-rendered stores like Robu.in (no extra download needed).\n"
         "5. Always cross-check every part, value, pack size, stock, and\n"
